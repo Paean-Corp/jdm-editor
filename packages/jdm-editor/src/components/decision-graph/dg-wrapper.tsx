@@ -59,15 +59,16 @@ export const DecisionGraphWrapper = React.memo(
 );
 
 const TabContents: React.FC = React.memo(() => {
-  const { openNodes, activeNodeId, components } = useDecisionGraphState(
-    ({ decisionGraph, openTabs, activeTab, components }) => {
+  const { openNodes, activeNodeId, components, customNodes } = useDecisionGraphState(
+    ({ decisionGraph, openTabs, activeTab, components, customNodes }) => {
       const activeNodeId = (decisionGraph?.nodes ?? []).find((node) => node.id === activeTab)?.id;
       const openNodes = (decisionGraph?.nodes ?? []).filter((node) => openTabs.includes(node.id));
 
       return {
-        openNodes: openNodes.map(({ id, type }) => ({ id, type })),
+        openNodes: openNodes.map(({ id, type, content }) => ({ id, type, kind: content?.kind as string | undefined })),
         activeNodeId,
         components,
+        customNodes,
       };
     },
   );
@@ -93,6 +94,9 @@ const TabContents: React.FC = React.memo(() => {
             )
             .with(NodeKind.Input, () => inputSpecification?.renderTab?.({ id: node?.id, manager: dndManager }))
             .with(NodeKind.Output, () => outputSpecification?.renderTab?.({ id: node?.id, manager: dndManager }))
+            .with('customNode', () =>
+              customNodes.find((cn) => cn.kind === node.kind)?.renderTab?.({ id: node.id, manager: dndManager }),
+            )
 
             .otherwise(() => {
               const component = components.find((cmp) => cmp.type === node.type);

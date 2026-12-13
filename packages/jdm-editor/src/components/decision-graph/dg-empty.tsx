@@ -10,6 +10,7 @@ import {
   useDecisionGraphState,
 } from './context/dg-store.context';
 import { type DecisionGraphType } from './dg-types';
+import { kawoNodes } from './nodes/kawo';
 
 export type DecisionGraphEmptyType = {
   id?: string;
@@ -89,7 +90,7 @@ export const DecisionGraphEmpty: React.FC<DecisionGraphEmptyType> = ({
       id,
       disabled,
       components: Array.isArray(components) ? components : [],
-      customNodes: Array.isArray(customNodes) ? customNodes : [],
+      customNodes: withKawoNodes(Array.isArray(customNodes) ? customNodes : []),
       panels,
       viewConfig,
       viewConfigCta,
@@ -139,3 +140,9 @@ export const DecisionGraphEmpty: React.FC<DecisionGraphEmptyType> = ({
 
   return null;
 };
+
+// kawo nodes are always available, a custom node of the same kind passed in replaces it
+const withKawoNodes = (customNodes: DecisionGraphStoreType['state']['customNodes']) => [
+  ...customNodes,
+  ...kawoNodes.filter((k) => !customNodes.some((n) => n.kind === k.kind)),
+];
