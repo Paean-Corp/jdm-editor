@@ -1,9 +1,9 @@
-import { CloseOutlined, CompressOutlined, LeftOutlined, WarningOutlined } from '@ant-design/icons';
-import { Button, Modal, Tooltip, Typography, message, notification } from 'antd';
+import { CompressOutlined, LeftOutlined, RightOutlined, WarningOutlined } from '@ant-design/icons';
+import { App, Button, Typography, message, notification } from 'antd';
 import clsx from 'clsx';
 import equal from 'fast-deep-equal';
 import React, { type MutableRefObject, forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import type { Connection, Node, ProOptions, ReactFlowInstance, XYPosition } from 'reactflow';
+import type { Connection, Node, ProOptions, ReactFlowInstance, Viewport, XYPosition } from 'reactflow';
 import ReactFlow, {
   Background,
   ControlButton,
@@ -26,6 +26,7 @@ import {
   useDecisionGraphReferences,
   useDecisionGraphState,
 } from '../context/dg-store.context';
+import { type DecisionGraphSnapshot, useGraphSerializer, useSerializerRegistry } from '../context/serializer.context';
 import { edgeFunction } from '../custom-edge';
 import { type DecisionNode } from '../dg-types';
 import { mapToDecisionEdge } from '../dg-util';
@@ -38,6 +39,8 @@ import { NodeKind } from '../nodes/specifications/specification-types';
 import { nodeSpecification } from '../nodes/specifications/specifications';
 import { GraphComponents } from './graph-components';
 
+type TabsSlice = { openTabs: string[]; activeTab: string };
+
 export type GraphProps = {
   className?: string;
   onDisableTabs?: (val: boolean) => void;
@@ -46,6 +49,8 @@ export type GraphProps = {
 
 export type GraphRef = DecisionGraphStoreType['actions'] & {
   stateStore: ExposedStore<DecisionGraphStoreType['state']>;
+  serialize: () => DecisionGraphSnapshot;
+  restore: (snapshot: DecisionGraphSnapshot) => void;
 };
 
 const defaultNodeTypes = Object.entries(nodeSpecification).reduce(
@@ -69,6 +74,8 @@ const edgeTypes = {
   edge: React.memo(edgeFunction(null)),
 };
 
+const componentsOpenedKey = 'jdm-components-opened';
+
 export const Graph = forwardRef<GraphRef, GraphProps>(function GraphInner({ reactFlowProOptions, className }, ref) {
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const reactFlowInstance = useRef<ReactFlowInstance>(null);
@@ -76,14 +83,26 @@ export const Graph = forwardRef<GraphRef, GraphProps>(function GraphInner({ reac
   const nodesState = useNodesState([]);
   const edgesState = useEdgesState([]);
 
-  const [componentsOpened, setComponentsOpened] = useState(true);
+  const [componentsOpened, setComponentsOpened] = useState(() => {
+    const localStorageKey = localStorage.getItem(componentsOpenedKey);
+    if (!localStorageKey) {
+      localStorage.setItem(componentsOpenedKey, 'true');
+      return true;
+    }
+    return localStorage.getItem(componentsOpenedKey) === 'true';
+  });
+
+  const initialViewport = useRef<Viewport | undefined>(undefined);
 
   const raw = useDecisionGraphRaw();
+  const registry = useSerializerRegistry();
   const graphActions = useDecisionGraphActions();
   const graphReferences = useDecisionGraphReferences((s) => s);
   const { onReactFlowInit } = useDecisionGraphListeners(({ onReactFlowInit }) => ({ onReactFlowInit }));
-  const { disabled, hasInputNode, components, customNodes } = useDecisionGraphState(
-    ({ disabled, components, customNodes, decisionGraph }) => ({
+  const { modal } = App.useApp();
+  const { disabled, hasInputNode, components, customNodes, id } = useDecisionGraphState(
+    ({ id, disabled, components, customNodes, decisionGraph }) => ({
+      id,
       disabled,
       components,
       customNodes,
@@ -337,9 +356,39 @@ export const Graph = forwardRef<GraphRef, GraphProps>(function GraphInner({ reac
     graphActions.addEdges([mapToDecisionEdge(edge)]);
   };
 
+  useGraphSerializer<Viewport>('viewport', {
+    serialize: () => reactFlowInstance.current?.getViewport() ?? { x: 0, y: 0, zoom: 1 },
+    restore: (viewport) => {
+      if (!viewport) return;
+      initialViewport.current = viewport;
+      reactFlowInstance.current?.setViewport(viewport);
+    },
+  });
+
+  useGraphSerializer<TabsSlice>('tabs', {
+    serialize: () => {
+      const { openTabs, activeTab } = raw.stateStore.getState();
+      return { openTabs, activeTab };
+    },
+    restore: ({ openTabs, activeTab } = { openTabs: [], activeTab: 'graph' }) => {
+      raw.stateStore.setState({ openTabs: openTabs ?? [], activeTab: activeTab ?? 'graph' });
+    },
+  });
+
+  useGraphSerializer<boolean>('componentsOpened', {
+    serialize: () => componentsOpened,
+    restore: (value) => {
+      if (typeof value !== 'boolean') return;
+      setComponentsOpened(value);
+      localStorage.setItem(componentsOpenedKey, `${value}`);
+    },
+  });
+
   useImperativeHandle(ref, () => ({
     ...graphActions,
     stateStore: raw.stateStore,
+    serialize: () => registry?.serialize() ?? {},
+    restore: (snapshot) => registry?.restore(snapshot ?? {}),
   }));
 
   return (
@@ -360,21 +409,6 @@ export const Graph = forwardRef<GraphRef, GraphProps>(function GraphInner({ reac
           display: 'flex',
         }}
       >
-        {!disabled && !componentsOpened && (
-          <div
-            className={'grl-dg__components__floating'}
-            style={{
-              position: 'absolute',
-              top: 8,
-              right: 8,
-              zIndex: 1,
-            }}
-          >
-            <Tooltip placement='right' title='Components'>
-              <Button icon={<LeftOutlined style={{ fontSize: 12 }} />} onClick={() => setComponentsOpened(true)} />
-            </Tooltip>
-          </div>
-        )}
         <div
           tabIndex={0}
           className={'content-wrapper'}
@@ -408,7 +442,7 @@ export const Graph = forwardRef<GraphRef, GraphProps>(function GraphInner({ reac
                 if (selectedNodes.length > 0) {
                   const length = selectedNodes.length;
                   const text = length > 1 ? 'nodes' : 'node';
-                  Modal.confirm({
+                  modal.confirm({
                     icon: null,
                     title: `Delete ${text}`,
                     content: (
@@ -442,8 +476,12 @@ export const Graph = forwardRef<GraphRef, GraphProps>(function GraphInner({ reac
               connectionRadius={35}
               nodes={nodesState[0]}
               edges={edgesState[0]}
+              defaultViewport={initialViewport.current}
               onInit={(instance) => {
                 (reactFlowInstance as MutableRefObject<ReactFlowInstance>).current = instance;
+                if (initialViewport.current) {
+                  instance.setViewport(initialViewport.current);
+                }
                 onReactFlowInit?.(instance);
               }}
               snapToGrid={true}
@@ -470,35 +508,47 @@ export const Graph = forwardRef<GraphRef, GraphProps>(function GraphInner({ reac
               onEdgeMouseEnter={(_, edge) => graphActions.setHoveredEdgeId(edge.id)}
               onEdgeMouseLeave={() => graphActions.setHoveredEdgeId(null)}
             >
-              <Controls showInteractive={false}>
+              <Controls id={id} showInteractive={false}>
                 <ControlButton onClick={() => graphActions.toggleCompactMode()}>
                   <CompressOutlined />
                 </ControlButton>
               </Controls>
-              <Background color='var(--grl-color-border)' gap={20} />
+              <Background id={id} color='var(--grl-color-border)' gap={20} />
             </ReactFlow>
           </div>
         </div>
-        {!disabled && componentsOpened && (
-          <div className={'grl-dg__aside__menu'}>
+        {!disabled && (
+          <div className={clsx('grl-dg__aside__menu', !componentsOpened && 'collapsed')}>
             <div className={'grl-dg__aside__menu__heading'}>
-              <div className={'grl-dg__aside__menu__heading__text'}>
-                <Typography.Text strong style={{ marginBottom: 0 }}>
-                  Components
-                </Typography.Text>{' '}
-                <Typography.Text type='secondary' style={{ fontSize: 10, marginLeft: 5 }}>
-                  (Drag-and-drop)
-                </Typography.Text>
-              </div>
+              {componentsOpened && (
+                <div className={'grl-dg__aside__menu__heading__text'}>
+                  <Typography.Text strong style={{ marginBottom: 0 }}>
+                    Components
+                  </Typography.Text>{' '}
+                  <Typography.Text type='secondary' style={{ fontSize: 10, marginLeft: 5 }}>
+                    (Drag-and-drop)
+                  </Typography.Text>
+                </div>
+              )}
               <Button
                 type={'text'}
                 size='small'
-                icon={<CloseOutlined style={{ fontSize: 12 }} />}
-                onClick={() => setComponentsOpened(false)}
+                icon={
+                  componentsOpened ? (
+                    <RightOutlined style={{ fontSize: 12 }} />
+                  ) : (
+                    <LeftOutlined style={{ fontSize: 12 }} />
+                  )
+                }
+                onClick={() => {
+                  const value = !componentsOpened;
+                  setComponentsOpened(!componentsOpened);
+                  localStorage.setItem(componentsOpenedKey, `${value}`);
+                }}
               />
             </div>
             <div className={'grl-dg__aside__menu__content'}>
-              <GraphComponents inputDisabled={hasInputNode} disabled={disabled} />
+              <GraphComponents inputDisabled={hasInputNode} collapsed={!componentsOpened} disabled={disabled} />
             </div>
           </div>
         )}

@@ -3,6 +3,30 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [0.23.1](https://github.com/gorules/jdm-editor/compare/@gorules/zen-engine-wasm@0.23.0...@gorules/zen-engine-wasm@0.23.1) (2026-03-17)
+
+### Bug Fixes
+
+- add merge functions ([#235](https://github.com/gorules/jdm-editor/issues/235)) ([b33d2ed](https://github.com/gorules/jdm-editor/commit/b33d2ed03ab936e545f8f2e5960497e8ab416a72))
+
+# [0.23.0](https://github.com/gorules/jdm-editor/compare/@gorules/zen-engine-wasm@0.22.1...@gorules/zen-engine-wasm@0.23.0) (2026-02-12)
+
+### Features
+
+- ui expression builder ([#231](https://github.com/gorules/jdm-editor/issues/231)) ([8fd7621](https://github.com/gorules/jdm-editor/commit/8fd76212ed5218e3267d0ea6bbc8a70ad443cd3d))
+
+## [0.22.1](https://github.com/gorules/jdm-editor/compare/@gorules/zen-engine-wasm@0.22.0...@gorules/zen-engine-wasm@0.22.1) (2026-01-19)
+
+### Features
+
+- function scope alias ([#221](https://github.com/gorules/jdm-editor/issues/221)) ([a022647](https://github.com/gorules/jdm-editor/commit/a022647cf0b97fb18acf1294acb6cc76c640a708))
+
+# [0.22.0](https://github.com/gorules/jdm-editor/compare/@gorules/zen-engine-wasm@0.21.0...@gorules/zen-engine-wasm@0.22.0) (2025-11-24)
+
+### Bug Fixes
+
+- **GRL-299:** type check return type consistency ([#209](https://github.com/gorules/jdm-editor/issues/209)) ([173d53a](https://github.com/gorules/jdm-editor/commit/173d53a7abe19a0401fe7b3370f1ade5b196376c))
+
 # [0.21.0](https://github.com/gorules/jdm-editor/compare/@gorules/zen-engine-wasm@0.20.1...@gorules/zen-engine-wasm@0.21.0) (2025-08-25)
 
 ### Features

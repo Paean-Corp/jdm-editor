@@ -20,9 +20,16 @@ import {
 import { TableHeadRow } from './table-head-row';
 import { TableRow } from './table-row';
 
+export type TableScrollApi = {
+  getTopRowIndex: () => number;
+  scrollToRowIndex: (index: number) => void;
+};
+
 export type TableProps = {
   id?: string;
   maxHeight: string | number;
+  scrollContainerRef?: React.MutableRefObject<HTMLDivElement | null>;
+  scrollApiRef?: React.MutableRefObject<TableScrollApi | null>;
 };
 
 type ColumnSizing = Record<string, number>;
@@ -43,8 +50,16 @@ const loadColumnSizing = (id?: string) => {
   }
 };
 
-export const Table: React.FC<TableProps> = ({ id, maxHeight }) => {
+export const Table: React.FC<TableProps> = ({ id, maxHeight, scrollContainerRef, scrollApiRef }) => {
   const { token } = theme.useToken();
+
+  const setContainerRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      (tableContainerRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+      if (scrollContainerRef) scrollContainerRef.current = el;
+    },
+    [scrollContainerRef],
+  );
 
   const tableActions = useDecisionTableActions();
   const { cellRenderer } = useDecisionTableListeners(({ cellRenderer }) => ({ cellRenderer }));
@@ -146,19 +161,31 @@ export const Table: React.FC<TableProps> = ({ id, maxHeight }) => {
   const tableContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!tableContainerRef.current) {
-      return;
-    }
+    const el = tableContainerRef.current;
+    if (!el) return;
+
+    let wasVisible = el.offsetWidth > 0;
 
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        if (entry.target instanceof HTMLDivElement) {
-          entry.target.style.setProperty('--dt-container-width', `${entry.contentRect.width}px`);
+        if (!(entry.target instanceof HTMLDivElement)) continue;
+        entry.target.style.setProperty('--dt-container-width', `${entry.contentRect.width}px`);
+
+        const isVisible = entry.contentRect.width > 0;
+        if (!wasVisible && isVisible) {
+          el.scrollTop = 0;
+          el.style.opacity = '0';
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              el.style.opacity = '';
+            });
+          });
         }
+        wasVisible = isVisible;
       }
     });
 
-    resizeObserver.observe(tableContainerRef.current);
+    resizeObserver.observe(el);
 
     return () => {
       resizeObserver.disconnect();
@@ -183,7 +210,7 @@ export const Table: React.FC<TableProps> = ({ id, maxHeight }) => {
 
   return (
     <div
-      ref={tableContainerRef}
+      ref={setContainerRef}
       className='grl-dt__container'
       style={{ maxHeight, overflowY: 'auto' }}
       data-theme={token.mode}
@@ -208,7 +235,7 @@ export const Table: React.FC<TableProps> = ({ id, maxHeight }) => {
             ))}
         </thead>
         <TableContextMenu>
-          <TableBody tableContainerRef={tableContainerRef} table={table} />
+          <TableBody tableContainerRef={tableContainerRef} table={table} scrollApiRef={scrollApiRef} />
         </TableContextMenu>
         <tfoot>
           <tr>
@@ -233,12 +260,13 @@ export const Table: React.FC<TableProps> = ({ id, maxHeight }) => {
 };
 
 type TableBodyProps = {
-  tableContainerRef: React.RefObject<HTMLDivElement>;
+  tableContainerRef: React.RefObject<HTMLDivElement | null>;
   table: ReactTable<any>;
+  scrollApiRef?: React.MutableRefObject<TableScrollApi | null>;
 } & Omit<React.HTMLAttributes<HTMLTableSectionElement>, 'children'>;
 
 const TableBody = React.forwardRef<HTMLTableSectionElement, TableBodyProps>(
-  ({ table, tableContainerRef, ...props }, ref) => {
+  ({ table, tableContainerRef, scrollApiRef, ...props }, ref) => {
     const tableActions = useDecisionTableActions();
     const { disabled, cursor } = useDecisionTableState(({ disabled, cursor }) => ({
       disabled,
@@ -253,6 +281,20 @@ const TableBody = React.forwardRef<HTMLTableSectionElement, TableBodyProps>(
       count: rows.length,
       overscan: 5,
     });
+
+    useEffect(() => {
+      if (!scrollApiRef) return;
+      scrollApiRef.current = {
+        getTopRowIndex: () => {
+          const offset = tableContainerRef.current?.scrollTop ?? 0;
+          return virtualizer.getVirtualItemForOffset(offset)?.index ?? 0;
+        },
+        scrollToRowIndex: (index) => virtualizer.scrollToIndex(index, { align: 'start' }),
+      };
+      return () => {
+        if (scrollApiRef.current) scrollApiRef.current = null;
+      };
+    }, [virtualizer, scrollApiRef]);
 
     const virtualItems = virtualizer.getVirtualItems();
     const totalSize = virtualizer.getTotalSize();
