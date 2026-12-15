@@ -21,8 +21,8 @@ type TabItem = NonUndefined<TabsProps['items']>[number];
 
 export const GraphTabs: React.FC<GraphTabsProps> = ({ disabled, tabBarExtraContent }) => {
   const graphActions = useDecisionGraphActions();
-  const { openNodes, activeNodeId, viewConfig } = useDecisionGraphState(
-    ({ decisionGraph, activeTab, openTabs, viewConfig }) => ({
+  const { openNodes, activeNodeId, viewConfig, customNodes } = useDecisionGraphState(
+    ({ decisionGraph, activeTab, openTabs, viewConfig, customNodes }) => ({
       activeNodeId: (decisionGraph?.nodes ?? []).find((node) => node.id === activeTab)?.id,
       openNodes: (openTabs || [])
         .map((tab) => {
@@ -32,11 +32,13 @@ export const GraphTabs: React.FC<GraphTabsProps> = ({ disabled, tabBarExtraConte
             id: node?.id,
             name: node.name,
             type: node.type,
+            kind: node.content?.kind as string | undefined,
             diff: node?._diff,
           };
         })
         .filter((node) => !!node),
       viewConfig,
+      customNodes,
     }),
   );
 
@@ -72,7 +74,10 @@ export const GraphTabs: React.FC<GraphTabsProps> = ({ disabled, tabBarExtraConte
         items={[
           ...defaultItems,
           ...openNodes.map((node, index) => {
-            const specification = nodeSpecification[node.type as NodeKind];
+            const specification =
+              node.type === 'customNode'
+                ? customNodes.find((cn) => cn.kind === node.kind)
+                : nodeSpecification[node.type as NodeKind];
 
             return {
               disabled,
