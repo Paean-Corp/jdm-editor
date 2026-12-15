@@ -7,6 +7,7 @@ export enum KawoKind {
   Quorum = 'quorumNode',
   Timer = 'timerNode',
   HttpGet = 'httpGetNode',
+  Llm = 'llmNode',
 }
 
 // Must match kawo's `EmployeeRole` enum (src/estau_nodes/delayed/approval_node.rs).
@@ -53,9 +54,32 @@ export type HttpGetConfig = {
   retry?: RetryPolicy;
 };
 
+// `model` names a model configured where kawo's `llm` endpoint points (http-node-testbed's
+// LLM_MODELS). `output_schema` is JSON text, like input node schemas; kawo also takes an object.
+export type LlmConfig = {
+  model?: string;
+  prompt?: string;
+  input?: Record<string, string>;
+  output_schema?: string;
+  into?: string;
+  retry?: RetryPolicy;
+};
+
 export const DEFAULT_INTO = 'http';
+export const DEFAULT_LLM_INTO = 'llm';
 export const DEFAULT_RETRY: Required<RetryPolicy> = { max_attempts: 4, initial_delay_ms: 500, max_delay_ms: 30000 };
+export const DEFAULT_LLM_RETRY: Required<RetryPolicy> = { ...DEFAULT_RETRY, max_attempts: 2 };
 export const MAX_ATTEMPTS_LIMIT = 10;
+
+export const LLM_SCHEMA_EXAMPLE = `{
+  "type": "object",
+  "properties": {
+    "verdict": { "type": "string", "enum": ["pay", "review", "deny"] },
+    "reason": { "type": "string" }
+  },
+  "required": ["verdict", "reason"],
+  "additionalProperties": false
+}`;
 
 /** Problems with a config, by field. `_` is for the config as a whole. */
 export type ConfigIssues = Record<string, string>;
@@ -197,22 +221,72 @@ export const validateHttpGet = (raw: unknown): ConfigIssues => {
     issues.into = 'Output key must be text';
   }
 
-  if ('retry' in config) {
-    const retry = config.retry;
-    if (!isObject(retry)) {
-      issues.retry = 'Retry must be an object';
-    } else {
-      (['max_attempts', 'initial_delay_ms', 'max_delay_ms'] as const).forEach((k) => {
-        if (k in retry && (typeof retry[k] !== 'number' || !Number.isInteger(retry[k]) || retry[k] < 0)) {
-          issues[`retry.${k}`] = 'Must be a whole number';
-        }
-      });
-      const attempts = retry.max_attempts ?? DEFAULT_RETRY.max_attempts;
-      if (!issues['retry.max_attempts'] && (attempts < 1 || attempts > MAX_ATTEMPTS_LIMIT)) {
-        issues['retry.max_attempts'] = `Must be between 1 and ${MAX_ATTEMPTS_LIMIT}`;
-      }
+  retryIssues(config, DEFAULT_RETRY, issues);
+  return issues;
+};
+
+const retryIssues = (config: Record<string, any>, defaults: Required<RetryPolicy>, issues: ConfigIssues) => {
+  if (!('retry' in config)) return;
+  const retry = config.retry;
+  if (!isObject(retry)) {
+    issues.retry = 'Retry must be an object';
+    return;
+  }
+  (['max_attempts', 'initial_delay_ms', 'max_delay_ms'] as const).forEach((k) => {
+    if (k in retry && (typeof retry[k] !== 'number' || !Number.isInteger(retry[k]) || retry[k] < 0)) {
+      issues[`retry.${k}`] = 'Must be a whole number';
+    }
+  });
+  const attempts = retry.max_attempts ?? defaults.max_attempts;
+  if (!issues['retry.max_attempts'] && (attempts < 1 || attempts > MAX_ATTEMPTS_LIMIT)) {
+    issues['retry.max_attempts'] = `Must be between 1 and ${MAX_ATTEMPTS_LIMIT}`;
+  }
+};
+
+/** Why `text` isn't a usable output schema (JSON, `"type": "object"`), or undefined. */
+export const outputSchemaIssue = (text: unknown): string | undefined => {
+  if (typeof text !== 'string' || text.trim() === '') return 'Describe the answer with a JSON schema';
+  let schema: unknown;
+  try {
+    schema = JSON.parse(text);
+  } catch (e) {
+    return `Not valid JSON: ${(e as Error).message}`;
+  }
+  if (!isObject(schema) || schema.type !== 'object') return 'The schema must have "type": "object"';
+  if (!isObject(schema.properties) || Object.keys(schema.properties).length === 0) {
+    return 'List the answer\'s fields under "properties"';
+  }
+  return undefined;
+};
+
+export const validateLlm = (raw: unknown): ConfigIssues => {
+  const config = asObject<Record<string, any>>(raw);
+  const issues: ConfigIssues = {};
+  const known = ['model', 'prompt', 'input', 'output_schema', 'into', 'retry'];
+  const extra = Object.keys(config).filter((k) => !known.includes(k));
+  if (extra.length > 0) issues._ = `Unknown field ${extra.join(', ')}`;
+
+  if (typeof config.model !== 'string' || config.model.trim() === '') issues.model = 'Enter a model name';
+
+  if (typeof config.prompt !== 'string' || config.prompt.trim() === '') issues.prompt = 'Enter a prompt';
+  else if (unclosedTemplate(config.prompt)) issues.prompt = 'Unclosed {{ in the prompt';
+
+  if ('input' in config) {
+    if (!isObject(config.input) || Object.values(config.input).some((v) => typeof v !== 'string' || v.trim() === '')) {
+      issues.input = 'Each input needs an expression';
     }
   }
+
+  // kawo takes an object too, the editor only edits text
+  if (!isObject(config.output_schema)) {
+    const schema = outputSchemaIssue(config.output_schema);
+    if (schema) issues.output_schema = schema;
+  }
+
+  if ('into' in config && (typeof config.into !== 'string' || config.into.trim() === '')) {
+    issues.into = 'Output key must be text';
+  }
+  retryIssues(config, DEFAULT_LLM_RETRY, issues);
   return issues;
 };
 
@@ -276,4 +350,12 @@ export const httpGetSummary = (raw: unknown) => {
   let shown = template === -1 ? path : `${path.slice(0, template)}…`;
   if (shown.length > 24) shown = `${shown.slice(0, 23)}…`;
   return `GET ${endpoint} ${shown}`.trim();
+};
+
+export const llmSummary = (raw: unknown) => {
+  const config = asObject<LlmConfig>(raw);
+  const model = config.model || '?';
+  let prompt = typeof config.prompt === 'string' ? config.prompt.trim().split('\n')[0] : '';
+  if (prompt.length > 28) prompt = `${prompt.slice(0, 27)}…`;
+  return `LLM ${model}${prompt ? ` · ${prompt}` : ''}`;
 };
