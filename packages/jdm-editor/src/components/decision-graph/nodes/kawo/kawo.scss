@@ -47,6 +47,11 @@
     background: var(--grl-color-bg-container);
   }
 
+  &__json {
+    font-family: var(--mono-font-family);
+    font-size: 12px;
+  }
+
   &__examples code {
     margin-right: 4px;
   }

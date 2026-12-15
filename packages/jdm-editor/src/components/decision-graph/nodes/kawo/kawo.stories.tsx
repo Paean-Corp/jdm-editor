@@ -34,6 +34,32 @@ const kawoGraph: DecisionGraphType = {
         retry: { max_attempts: 4, initial_delay_ms: 500, max_delay_ms: 30000 },
       },
     }),
+    node(
+      'llm',
+      'claim review',
+      260,
+      {
+        kind: 'llmNode',
+        config: {
+          model: 'fast',
+          prompt: 'You review insurance claims for {{ organization }}. Flag anything unusual.',
+          input: { amount: 'lump_sum', codes: 'map(items, #.treatment.code)' },
+          output_schema: JSON.stringify(
+            {
+              type: 'object',
+              properties: { verdict: { type: 'string', enum: ['pay', 'review'] }, reason: { type: 'string' } },
+              required: ['verdict', 'reason'],
+              additionalProperties: false,
+            },
+            null,
+            2,
+          ),
+          into: 'review',
+        },
+      },
+      'customNode',
+      260,
+    ),
     node('approval', 'officer approval', 520, {
       kind: 'approvalNode',
       config: { approver: { role: 'claims_officer' }, title: 'Approve claim payout' },
@@ -51,6 +77,7 @@ const kawoGraph: DecisionGraphType = {
   ],
   edges: [
     ['input', 'http'],
+    ['input', 'llm'],
     ['http', 'approval'],
     ['approval', 'quorum'],
     ['quorum', 'timer'],
